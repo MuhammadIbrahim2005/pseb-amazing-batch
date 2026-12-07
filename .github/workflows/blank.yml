@@ -10,5 +10,26 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - name: Run a one-line script
-        run: echo Hello PSEB Class, how are you guys
+      - name: Code Checkout
+        run: echo The pipeline checks out the code here...
+
+      - name: The Code will be compiled...
+        run: |
+          echo npm or composer install will run
+
+      - name: Unit Tests will be performed
+        run: |
+          echo any tool for unit testing     
+
+      - name: Docker image or Artifact is built
+        run: |
+          echo docker build command will run
+          
+      - name: push the images to registry
+        run: |
+          echo docker login and then images will be pushed
+
+      - name: Code Deployment
+        run: |
+          echo the code will be deployed
+          
