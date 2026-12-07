@@ -4,32 +4,85 @@ on:
   push:
     branches: [ "master" ]
 
+env:
+  IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/my-app
+
 jobs:
-  build:
+  build-test-push:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
-      - name: Code Checkout
-        run: echo The pipeline checks out the code here...
+      # 1. Checkout: pull the latest code of the branch fresh on every run
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-      - name: The Code will be compiled...
-        run: |
-          echo npm or composer install will run
+      # 2. Compile / install dependencies (example: Node.js; swap for Maven/Python/etc.)
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
 
-      - name: Unit Tests will be performed
-        run: |
-          echo any tool for unit testing     
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Docker image or Artifact is built
-        run: |
-          echo docker build command will run
-          
-      - name: push the images to registry
-        run: |
-          echo docker login and then images will be pushed
+      - name: Compile / build code
+        run: npm run build --if-present
 
-      - name: Code Deployment
+      # 3. Unit tests + vulnerability scan
+      - name: Run unit tests
+        run: npm test --if-present
+
+      - name: Check dependencies for vulnerabilities
+        run: npm audit --audit-level=high
+
+      # 4. Build artifact (Docker image)
+      - name: Build Docker image
         run: |
-          echo the code will be deployed
-          
+          docker build -t $IMAGE_NAME:latest -t $IMAGE_NAME:${{ github.sha }} .
+
+      # 5. Push artifact to the image registry (hub.docker.com)
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push image
+        run: |
+          docker push $IMAGE_NAME:latest
+          docker push $IMAGE_NAME:${{ github.sha }}
+
+  # 6. Code deployment (runs only if the build job succeeded)
+  deploy:
+    needs: build-test-push
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy to server over SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          script: |
+            docker pull ${{ secrets.DOCKERHUB_USERNAME }}/my-app:latest
+            docker stop my-app || true
+            docker rm my-app || true
+            docker run -d --name my-app -p 80:3000 ${{ secrets.DOCKERHUB_USERNAME }}/my-app:latest
+
+  # 7. Monitoring: verify the app is alive after deployment
+  monitor:
+    needs: deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Health check
+        run: |
+          sleep 15
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://${{ secrets.SERVER_HOST }}/)
+          echo "App returned HTTP $STATUS"
+          if [ "$STATUS" -ne 200 ]; then
+            echo "Health check failed!"
+            exit 1
+          fi
